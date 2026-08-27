@@ -1,0 +1,598 @@
+<!DOCTYPE html>
+<html lang="id">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Ruang Pameran Virtual 3D Interaktif - Three.js & WebXR</title>
+    <style>
+        * {
+            box-sizing: border-box;
+            margin: 0;
+            padding: 0;
+        }
+        body {
+            overflow: hidden;
+            background-color: #05050a;
+            font-family: 'Segoe UI', Roboto, Helvetica, Arial, sans-serif;
+            color: #ffffff;
+            user-select: none;
+        }
+        #webgl-container {
+            width: 100vw;
+            height: 100vh;
+            display: block;
+        }
+        /* UI Overlay Control & Instructions */
+        #ui-layer {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            pointer-events: none;
+            display: flex;
+            flex-direction: column;
+            justify-content: space-between;
+            padding: 24px;
+            z-index: 10;
+        }
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(12px);
+            -webkit-backdrop-filter: blur(12px);
+            border: 1px solid rgba(255, 255, 255, 0.12);
+            border-radius: 16px;
+            padding: 18px 24px;
+            pointer-events: auto;
+            box-shadow: 0 8px 32px 0 rgba(0, 0, 0, 0.37);
+        }
+        header h1 {
+            font-size: 1.4rem;
+            font-weight: 700;
+            background: linear-gradient(135deg, #38bdf8, #818cf8);
+            -webkit-background-clip: text;
+            -webkit-text-fill-color: transparent;
+            margin-bottom: 4px;
+        }
+        header p {
+            font-size: 0.85rem;
+            color: #94a3b8;
+        }
+        #instructions {
+            align-self: flex-start;
+            max-width: 340px;
+            margin-top: 16px;
+        }
+        #instructions h2 {
+            font-size: 0.95rem;
+            color: #38bdf8;
+            margin-bottom: 8px;
+            text-transform: uppercase;
+            letter-spacing: 0.5px;
+        }
+        #instructions ul {
+            list-style: none;
+            font-size: 0.825rem;
+            color: #cbd5e1;
+            line-height: 1.6;
+        }
+        #instructions ul li {
+            display: flex;
+            align-items: center;
+            margin-bottom: 4px;
+        }
+        #instructions ul li::before {
+            content: "•";
+            color: #818cf8;
+            font-weight: bold;
+            display: inline-block;
+            width: 1em;
+        }
+        /* Crosshair / Reticle Center Dot for Pointer Lock */
+        #reticle {
+            position: absolute;
+            top: 50%;
+            left: 50%;
+            width: 6px;
+            height: 6px;
+            background: rgba(255, 255, 255, 0.8);
+            border: 1px solid rgba(0, 0, 0, 0.5);
+            border-radius: 50%;
+            transform: translate(-50%, -50%);
+            pointer-events: none;
+            z-index: 5;
+            transition: transform 0.1s ease, background 0.1s ease;
+        }
+        #reticle.active {
+            background: #38bdf8;
+            transform: translate(-50%, -50%) scale(1.8);
+            box-shadow: 0 0 8px #38bdf8;
+        }
+        /* Item Modal/Tooltip Info Popup */
+        #info-modal {
+            position: absolute;
+            bottom: 30px;
+            left: 50%;
+            transform: translateX(-50%) translateY(50px);
+            opacity: 0;
+            transition: all 0.3s cubic-bezier(0.16, 1, 0.3, 1);
+            max-width: 420px;
+            width: 90%;
+            text-align: center;
+            pointer-events: none;
+        }
+        #info-modal.visible {
+            transform: translateX(-50%) translateY(0);
+            opacity: 1;
+        }
+        #info-modal h3 {
+            font-size: 1.1rem;
+            color: #f8fafc;
+            margin-bottom: 6px;
+        }
+        #info-modal p {
+            font-size: 0.875rem;
+            color: #cbd5e1;
+            line-height: 1.4;
+        }
+        /* VR Button Customization Container */
+        #vr-btn-container {
+            position: absolute;
+            bottom: 24px;
+            right: 24px;
+            z-index: 20;
+        }
+    </style>
+
+    <!-- Import Map untuk Three.js ES Modules -->
+    <script type="importmap">
+    {
+        "imports": {
+            "three": "https://unpkg.com/three@0.160.0/build/three.module.js",
+            "three/addons/": "https://unpkg.com/three@0.160.0/examples/jsm/"
+        }
+    }
+    </script>
+</head>
+<body>
+
+    <div id="webgl-container"></div>
+    <div id="reticle"></div>
+
+    <div id="ui-layer">
+        <div>
+            <header class="glass-panel">
+                <h1>Galeri Seni Virtual 3D</h1>
+                <p>Pameran Interaktif WebXR & Desktop Browser</p>
+            </header>
+
+            <div id="instructions" class="glass-panel">
+                <h2>Kontrol Navigasi</h2>
+                <ul>
+                    <li>Klik layar untuk aktifkan <strong>FPS Mouse Control</strong>.</li>
+                    <li>Tombol <strong>W, A, S, D</strong> atau <strong>Panah</strong> untuk berjalan.</li>
+                    <li>Arahkan titik ke karya seni & <strong>Klik Kiri</strong> untuk memilih.</li>
+                    <li>Gunakan tombol <strong>Enter VR</strong> di kanan bawah untuk mode VR Headset.</li>
+                </ul>
+            </div>
+        </div>
+
+        <div id="info-modal" class="glass-panel">
+            <h3 id="modal-title">Judul Karya</h3>
+            <p id="modal-desc">Deskripsi karya seni akan ditampilkan di sini saat disentuh atau diklik.</p>
+        </div>
+    </div>
+
+    <div id="vr-btn-container"></div>
+
+    <!-- Script Utama Three.js & WebXR -->
+    <script type="module">
+        import * as THREE from 'three';
+        import { VRButton } from 'three/addons/webxr/VRButton.js';
+        import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+        import { PointerLockControls } from 'three/addons/controls/PointerLockControls.js';
+
+        // --- GLOBAL VARIABLES ---
+        let scene, camera, renderer, controls;
+        let controller1, controller2;
+        let controllerGrip1, controllerGrip2;
+        let raycaster, mouse;
+        let interactables = [];
+        let selectedObject = null;
+
+        // Kontrol Pergerakan Keyboard (Desktop)
+        const moveState = { forward: false, backward: false, left: false, right: false };
+        const clock = new THREE.Clock();
+        const playerVelocity = new THREE.Vector3();
+        const playerDirection = new THREE.Vector3();
+
+        // Data Eksibisi / Karya Seni
+        const artworksData = [
+            {
+                id: 'art1',
+                title: 'Koleksi #1: Prisma Neon Harmoni',
+                desc: 'Eksplorasi refraksi cahaya dan warna spektrum cerah yang merefleksikan dinamika era digital.',
+                color: 0x38bdf8,
+                shape: 'octahedron',
+                position: new THREE.Vector3(-4, 1.8, -4.8)
+            },
+            {
+                id: 'art2',
+                title: 'Koleksi #2: Energetika Kuantum',
+                desc: 'Representasi energi yang mengalir konstan dalam bentuk struktur bola terpolarisasi.',
+                color: 0xf43f5e,
+                shape: 'icosahedron',
+                position: new THREE.Vector3(0, 2.0, -6.8)
+            },
+            {
+                id: 'art3',
+                title: 'Koleksi #3: Struktur Gold Cyber',
+                desc: 'Perpaduan geometris emas murni dengan arsitektur masa depan yang memikat.',
+                color: 0xf59e0b,
+                shape: 'torusKnot',
+                position: new THREE.Vector3(4, 1.8, -4.8)
+            },
+            {
+                id: 'art4',
+                title: 'Koleksi #4: Monolit Smaragda',
+                desc: 'Simbol ketenangan alami yang divisualisasikan melalui kristal emerald presisi tinggi.',
+                color: 0x10b981,
+                shape: 'dodecahedron',
+                position: new THREE.Vector3(-6.8, 1.8, 0)
+            },
+            {
+                id: 'art5',
+                title: 'Koleksi #5: Void Ametis',
+                desc: 'Menggambarkan ruang hampa berdimensi tinggi dengan nuansa ungu misterius.',
+                color: 0xa855f7,
+                shape: 'box',
+                position: new THREE.Vector3(6.8, 1.8, 0)
+            }
+        ];
+
+        init();
+        animate();
+
+        function init() {
+            const container = document.getElementById('webgl-container');
+
+            // 1. SCENE & CAMERA
+            scene = new THREE.Scene();
+            scene.background = new THREE.Color(0x090d16);
+            scene.fog = new THREE.FogExp2(0x090d16, 0.04);
+
+            camera = new THREE.PerspectiveCamera(75, window.innerWidth / window.innerHeight, 0.1, 100);
+            camera.position.set(0, 1.6, 3); // Tinggi mata manusia rata-rata ~1.6m
+
+            // 2. RENDERER & WEBXR ENABLED
+            renderer = new THREE.WebGLRenderer({ antialias: true, powerPreference: "high-performance" });
+            renderer.setPixelRatio(window.devicePixelRatio);
+            renderer.setSize(window.innerWidth, window.innerHeight);
+            renderer.shadowMap.enabled = true;
+            renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+            renderer.toneMapping = THREE.ACESFilmicToneMapping;
+            renderer.toneMappingExposure = 1.1;
+            renderer.xr.enabled = true; // AKTIFKAN WEBXR
+            container.appendChild(renderer.domElement);
+
+            // Tambahkan Tombol VR Resmi dari Three.js
+            const vrButton = VRButton.createButton(renderer);
+            document.getElementById('vr-btn-container').appendChild(vrButton);
+
+            // 3. LIGHTING (PENCAHAYAAN RUANGAN)
+            const ambientLight = new THREE.AmbientLight(0xffffff, 0.6);
+            scene.add(ambientLight);
+
+            const mainSpot = new THREE.SpotLight(0x38bdf8, 2.5);
+            mainSpot.position.set(0, 8, 0);
+            mainSpot.angle = Math.PI / 3;
+            mainSpot.penumbra = 0.8;
+            mainSpot.castShadow = true;
+            scene.add(mainSpot);
+
+            const warmSpot = new THREE.PointLight(0xf59e0b, 1.2, 15);
+            warmSpot.position.set(0, 4, -2);
+            scene.add(warmSpot);
+
+            // 4. DESAIN RUANG PAMERAN (FLOOR & WALLS)
+            buildExhibitionRoom();
+
+            // 5. ISI GALLERY WITH ARTWORKS
+            buildArtworks();
+
+            // 6. CONTROLS & DESKTOP NAVIGATION (Pointer Lock)
+            controls = new PointerLockControls(camera, renderer.domElement);
+
+            const reticle = document.getElementById('reticle');
+
+            container.addEventListener('click', () => {
+                if (!renderer.xr.isPresenting && !controls.isLocked) {
+                    controls.lock();
+                }
+            });
+
+            controls.addEventListener('lock', () => {
+                document.getElementById('instructions').style.display = 'none';
+            });
+
+            controls.addEventListener('unlock', () => {
+                document.getElementById('instructions').style.display = 'block';
+            });
+
+            // Keyboard Listeners
+            window.addEventListener('keydown', onKeyDown);
+            window.addEventListener('keyup', onKeyUp);
+
+            // Raycaster & Mouse Input
+            raycaster = new THREE.Raycaster();
+            mouse = new THREE.Vector2();
+
+            window.addEventListener('click', onPointerClick);
+            window.addEventListener('resize', onWindowResize);
+
+            // 7. SETUP WEBXR CONTROLLERS (VR HEADSET SUPPORT)
+            setupVRControllers();
+        }
+
+        // --- MEMBANGUN RUANG PAMERAN 3D ---
+        function buildExhibitionRoom() {
+            // Lantai Grid / Glossy Floor
+            const floorGeo = new THREE.PlaneGeometry(24, 24);
+            const floorMat = new THREE.MeshStandardMaterial({
+                color: 0x0f172a,
+                roughness: 0.2,
+                metalness: 0.8
+            });
+            const floor = new THREE.Mesh(floorGeo, floorMat);
+            floor.rotation.x = -Math.PI / 2;
+            floor.receiveShadow = true;
+            scene.add(floor);
+
+            // Grid Line Helper di Atas Lantai
+            const gridHelper = new THREE.GridHelper(24, 24, 0x38bdf8, 0x1e293b);
+            gridHelper.position.y = 0.01;
+            scene.add(gridHelper);
+
+            // Dinding Ruang Pameran
+            const wallMat = new THREE.MeshStandardMaterial({
+                color: 0x1e293b,
+                roughness: 0.6,
+                metalness: 0.1
+            });
+
+            // Dinding Belakang
+            const backWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 7), wallMat);
+            backWall.position.set(0, 3.5, -8);
+            backWall.receiveShadow = true;
+            scene.add(backWall);
+
+            // Dinding Kiri
+            const leftWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 7), wallMat);
+            leftWall.position.set(-8, 3.5, 0);
+            leftWall.rotation.y = Math.PI / 2;
+            leftWall.receiveShadow = true;
+            scene.add(leftWall);
+
+            // Dinding Kanan
+            const rightWall = new THREE.Mesh(new THREE.PlaneGeometry(24, 7), wallMat);
+            rightWall.position.set(8, 3.5, 0);
+            rightWall.rotation.y = -Math.PI / 2;
+            rightWall.receiveShadow = true;
+            scene.add(rightWall);
+        }
+
+        // --- MEMBANGUN KARYA SENI 3D ---
+        function buildArtworks() {
+            artworksData.forEach((data) => {
+                // Pedestal (Dudukan Karya Seni)
+                const pedestalGeo = new THREE.CylinderGeometry(0.6, 0.7, 1, 32);
+                const pedestalMat = new THREE.MeshStandardMaterial({ color: 0x334155, roughness: 0.4 });
+                const pedestal = new THREE.Mesh(pedestalGeo, pedestalMat);
+                pedestal.position.set(data.position.x, 0.5, data.position.z);
+                pedestal.castShadow = true;
+                pedestal.receiveShadow = true;
+                scene.add(pedestal);
+
+                // Lampu Sorot Khusus Karya (Spotlight)
+                const spot = new THREE.SpotLight(0xffffff, 3);
+                spot.position.set(data.position.x, 5, data.position.z);
+                spot.target = pedestal;
+                spot.angle = 0.4;
+                spot.penumbra = 0.5;
+                scene.add(spot);
+
+                // Geometri Objek Karya
+                let geo;
+                switch (data.shape) {
+                    case 'octahedron': geo = new THREE.OctahedronGeometry(0.55); break;
+                    case 'icosahedron': geo = new THREE.IcosahedronGeometry(0.55); break;
+                    case 'torusKnot': geo = new THREE.TorusKnotGeometry(0.35, 0.12, 100, 16); break;
+                    case 'dodecahedron': geo = new THREE.DodecahedronGeometry(0.5); break;
+                    case 'box': geo = new THREE.BoxGeometry(0.7, 0.7, 0.7); break;
+                    default: geo = new THREE.SphereGeometry(0.5, 32, 32);
+                }
+
+                const mat = new THREE.MeshPhysicalMaterial({
+                    color: data.color,
+                    metalness: 0.3,
+                    roughness: 0.1,
+                    clearcoat: 1.0,
+                    clearcoatRoughness: 0.1,
+                    transmission: 0.2,
+                    ior: 1.5
+                });
+
+                const artMesh = new THREE.Mesh(geo, mat);
+                artMesh.position.set(data.position.x, data.position.y, data.position.z);
+                artMesh.castShadow = true;
+                artMesh.userData = data; // Simpan data info ke Mesh
+
+                scene.add(artMesh);
+                interactables.push(artMesh);
+            });
+        }
+
+        // --- CONTROLLER WEBXR (VR HEADSET) SETUP ---
+        function setupVRControllers() {
+            const controllerModelFactory = new XRControllerModelFactory();
+
+            // Controller 1 (Kiri/Kanan)
+            controller1 = renderer.xr.getController(0);
+            controller1.addEventListener('select', onVRSelect);
+            scene.add(controller1);
+
+            controllerGrip1 = renderer.xr.getControllerGrip(0);
+            controllerGrip1.add(controllerModelFactory.createControllerModel(controllerGrip1));
+            scene.add(controllerGrip1);
+
+            // Controller 2
+            controller2 = renderer.xr.getController(1);
+            controller2.addEventListener('select', onVRSelect);
+            scene.add(controller2);
+
+            controllerGrip2 = renderer.xr.getControllerGrip(1);
+            controllerGrip2.add(controllerModelFactory.createControllerModel(controllerGrip2));
+            scene.add(controllerGrip2);
+
+            // Sinar Laser Visual untuk Controller VR
+            const rayGeo = new THREE.BufferGeometry().setFromPoints([
+                new THREE.Vector3(0, 0, 0),
+                new THREE.Vector3(0, 0, -5)
+            ]);
+            const rayMat = new THREE.LineBasicMaterial({ color: 0x38bdf8 });
+
+            const line1 = new THREE.Line(rayGeo, rayMat);
+            controller1.add(line1);
+
+            const line2 = new THREE.Line(rayGeo, rayMat);
+            controller2.add(line2);
+        }
+
+        // Interaksi Trigger Controller VR
+        function onVRSelect(event) {
+            const controller = event.target;
+            const tempMatrix = new THREE.Matrix4();
+            tempMatrix.identity().extractRotation(controller.matrixWorld);
+
+            raycaster.ray.origin.setFromMatrixPosition(controller.matrixWorld);
+            raycaster.ray.direction.set(0, 0, -1).applyMatrix4(tempMatrix);
+
+            const intersects = raycaster.intersectObjects(interactables);
+            if (intersects.length > 0) {
+                selectArtwork(intersects[0].object);
+            }
+        }
+
+        // --- INTERAKSI DESKTOP & SELEKSI ---
+        function onPointerClick() {
+            if (!controls.isLocked && !renderer.xr.isPresenting) return;
+
+            // Di desktop, tembak raycaster dari tengah kamera
+            raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+            const intersects = raycaster.intersectObjects(interactables);
+
+            if (intersects.length > 0) {
+                selectArtwork(intersects[0].object);
+            }
+        }
+
+        function selectArtwork(mesh) {
+            if (selectedObject && selectedObject !== mesh) {
+                // Reset objek sebelumnya
+                selectedObject.scale.set(1, 1, 1);
+            }
+
+            selectedObject = mesh;
+            
+            // Efek Animasi Membesar & Berputar saat Diklik
+            selectedObject.scale.set(1.25, 1.25, 1.25);
+
+            // Update UI Info Panel
+            const info = selectedObject.userData;
+            const modal = document.getElementById('info-modal');
+            document.getElementById('modal-title').innerText = info.title;
+            document.getElementById('modal-desc').innerText = info.desc;
+            
+            modal.classList.add('visible');
+        }
+
+        // --- KONTROL KEYBOARD & MOVEMENTS ---
+        function onKeyDown(event) {
+            switch (event.code) {
+                case 'KeyW': case 'ArrowUp': moveState.forward = true; break;
+                case 'KeyS': case 'ArrowDown': moveState.backward = true; break;
+                case 'KeyA': case 'ArrowLeft': moveState.left = true; break;
+                case 'KeyD': case 'ArrowRight': moveState.right = true; break;
+            }
+        }
+
+        function onKeyUp(event) {
+            switch (event.code) {
+                case 'KeyW': case 'ArrowUp': moveState.forward = false; break;
+                case 'KeyS': case 'ArrowDown': moveState.backward = false; break;
+                case 'KeyA': case 'ArrowLeft': moveState.left = false; break;
+                case 'KeyD': case 'ArrowRight': moveState.right = false; break;
+            }
+        }
+
+        function updateMovement(delta) {
+            if (renderer.xr.isPresenting) return; // Gerakan VR ditangani oleh headset secara native
+
+            playerVelocity.x -= playerVelocity.x * 10.0 * delta;
+            playerVelocity.z -= playerVelocity.z * 10.0 * delta;
+
+            playerDirection.z = Number(moveState.forward) - Number(moveState.backward);
+            playerDirection.x = Number(moveState.right) - Number(moveState.left);
+            playerDirection.normalize();
+
+            const speed = 12.0;
+            if (moveState.forward || moveState.backward) playerVelocity.z -= playerDirection.z * speed * delta;
+            if (moveState.left || moveState.right) playerVelocity.x -= playerDirection.x * speed * delta;
+
+            controls.moveRight(-playerVelocity.x * delta);
+            controls.moveForward(-playerVelocity.z * delta);
+        }
+
+        // --- RESIZE HANDLER ---
+        function onWindowResize() {
+            camera.aspect = window.innerWidth / window.innerHeight;
+            camera.updateProjectionMatrix();
+            renderer.setSize(window.innerWidth, window.innerHeight);
+        }
+
+        // --- MAIN RENDER LOOP (MENDUKUNG WEBXR ANIMATION LOOP) ---
+        function animate() {
+            // renderer.setAnimationLoop WAJIB digunakan untuk WebXR (pengganti requestAnimationFrame)
+            renderer.setAnimationLoop(render);
+        }
+
+        function render() {
+            const delta = clock.getDelta();
+
+            // Perbarui posisi pemain desktop
+            updateMovement(delta);
+
+            // Putar Objek Karya Seni secara Perlahan
+            interactables.forEach((mesh, index) => {
+                mesh.rotation.y += 0.008 * (index % 2 === 0 ? 1 : -1);
+                mesh.rotation.x += 0.004;
+            });
+
+            // Hover Check Raycasting untuk Reticle
+            if (controls.isLocked) {
+                raycaster.setFromCamera(new THREE.Vector2(0, 0), camera);
+                const intersects = raycaster.intersectObjects(interactables);
+                const reticle = document.getElementById('reticle');
+                
+                if (intersects.length > 0) {
+                    reticle.classList.add('active');
+                } else {
+                    reticle.classList.remove('active');
+                }
+            }
+
+            renderer.render(scene, camera);
+        }
+    </script>
+</body>
+</html>
